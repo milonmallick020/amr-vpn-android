@@ -26,7 +26,7 @@
         <!-- WireGuard's embedded userspace backend. Android owns this VPN service. -->
         <service
             android:name="com.wireguard.android.backend.GoBackend$VpnService"
-            android:exported="true"
+            android:exported="false"
             android:label="AMR VPN"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>
