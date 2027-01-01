@@ -1,0 +1,19 @@
+# Existing server status at project creation
+
+- GCP project: `project-a90c88ab-494a-4df6-bc4`
+- VM: `india-browser-server`
+- Zone: `asia-south1-a`
+- Public endpoint: `34.14.198.118`
+- OS: Debian 13
+- Machine type: `e2-micro`
+- VPC: `default`
+- Network tag: `amr-vpn`
+- GCP ingress firewall rule: `amr-vpn-allow-wireguard` allows UDP 51820 to tag `amr-vpn`
+- IPv4 forwarding: enabled persistently via `/etc/sysctl.d/99-amr-vpn.conf`
+- WireGuard server interface: `wg0`, address `10.66.66.1/24`, listen port `51820`
+- Server public key: `CdJbQE1C/XHbkiY4y1PfiPdBKiwJZqLeLGCa6Y/NQTo=`
+- nftables is enabled with a forward policy of drop, allows established/related and `wg0` → `ens4` for `10.66.66.0/24`, and masquerades that IPv4 subnet.
+- WireGuard service `wg-quick@wg0` is enabled and was active.
+- No phone peer has been added yet. Add the phone's public key once before first connection.
+
+No server or phone private key is included in this repository.
