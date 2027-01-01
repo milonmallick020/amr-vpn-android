@@ -43,7 +43,7 @@ After this one-time pairing, the app already knows the server endpoint, server p
 3. Open the successful workflow run and download the `AMR-VPN-debug-APK` artifact.
 4. Extract the artifact ZIP and install `app-debug.apk` on the Android phone.
 
-The workflow uses JDK 17, Gradle 8.13, Android Gradle Plugin 8.13.2, and builds `assembleDebug`. No signing secrets are required for the debug APK.
+The workflow uses `android-actions/setup-android@v4` to install Android command-line tools, put `sdkmanager` on `PATH`, and accept Android SDK licenses. It then installs Android platform 36 and build-tools 36.0.0, uses JDK 17 and Gradle 8.13 with Android Gradle Plugin 8.13.2, and builds `assembleDebug`. No signing secrets are required for the debug APK.
 
 ## Always-on option
 
