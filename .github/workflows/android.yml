@@ -1,0 +1,87 @@
+name: Android APK Build
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build AMR VPN APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK and accept licenses
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+          packages: 'platform-tools'
+
+      - name: Install required Android SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Restore persistent APK signing key
+        env:
+          AMR_KEYSTORE_BASE64: ${{ secrets.AMR_KEYSTORE_BASE64 }}
+          AMR_KEYSTORE_PASSWORD: ${{ secrets.AMR_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${AMR_KEYSTORE_BASE64}" || -z "${AMR_KEYSTORE_PASSWORD}" ]]; then
+            echo "::error::Missing AMR_KEYSTORE_BASE64 or AMR_KEYSTORE_PASSWORD repository secret. See SIGNING-SETUP.md."
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/amr-vpn-signing.p12"
+          printf '%s' "$AMR_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" -storetype PKCS12 \
+            -storepass "$AMR_KEYSTORE_PASSWORD" -alias amrvpn >/dev/null
+          echo "AMR_SIGNING_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+
+      - name: Build signed debug APK
+        env:
+          AMR_SIGNING_STORE_PASSWORD: ${{ secrets.AMR_KEYSTORE_PASSWORD }}
+        run: gradle --no-daemon clean assembleDebug
+
+      - name: Verify persistent APK signature
+        env:
+          AMR_KEYSTORE_PASSWORD: ${{ secrets.AMR_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -f "$APK"
+          APK_CERT=$("$APKSIGNER" verify --verbose --print-certs "$APK" \
+            | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print $2; exit}' \
+            | tr -d ':' | tr 'A-F' 'a-f')
+          KEY_CERT=$(keytool -list -v -keystore "$AMR_SIGNING_STORE_FILE" -storetype PKCS12 \
+            -storepass "$AMR_KEYSTORE_PASSWORD" -alias amrvpn \
+            | sed -n 's/.*SHA256: //p' | head -1 | tr -d ':' | tr 'A-F' 'a-f')
+          if [[ -z "$APK_CERT" || "$APK_CERT" != "$KEY_CERT" ]]; then
+            echo "::error::APK signing certificate does not match the persistent AMR key."
+            exit 1
+          fi
+          echo "APK signature matches the persistent AMR signing key."
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AMR-VPN-debug-APK-v1.1.0
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
