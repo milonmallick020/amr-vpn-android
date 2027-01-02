@@ -17,9 +17,9 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
- * Creates one WireGuard client keypair on the phone and encrypts the private key
- * with an AES key held in Android Keystore. The private key is never embedded in
- * the APK or written to logs.
+ * Stores one per-install WireGuard identity. An in-place APK update with the same
+ * application ID and signing certificate preserves these preferences and the
+ * Android Keystore key. Uninstalling the app removes its Keystore identity.
  */
 public final class SecureKeyStore {
     private static final String PREFS = "amr_secure_v1";
@@ -28,6 +28,9 @@ public final class SecureKeyStore {
     private static final String PREF_PRIVATE_IV = "client_private_iv";
     private static final String PREF_PUBLIC = "client_public_key";
     private static final String PREF_PAIRED = "server_peer_registered";
+    private static final String PREF_AUTO_RECONNECT = "auto_reconnect_enabled";
+    private static final String PREF_HAS_CONNECTED = "has_connected_before";
+    private static final String PREF_MANUAL_DISCONNECT = "manual_disconnect_requested";
 
     private final SharedPreferences preferences;
 
@@ -41,7 +44,12 @@ public final class SecureKeyStore {
         String storedCipher = preferences.getString(PREF_PRIVATE_CIPHER, null);
         String storedIv = preferences.getString(PREF_PRIVATE_IV, null);
 
-        if (storedPublic != null && storedCipher != null && storedIv != null) {
+        boolean anySavedPart = storedPublic != null || storedCipher != null || storedIv != null;
+        if (anySavedPart) {
+            if (storedPublic == null || storedCipher == null || storedIv == null) {
+                throw new IllegalStateException(
+                        "Saved device identity is incomplete. It was not replaced to avoid changing this device's peer key.");
+            }
             // Validate that the encrypted private key can still be opened.
             decrypt(storedCipher, storedIv);
             return new ClientIdentity(storedPublic);
@@ -50,8 +58,7 @@ public final class SecureKeyStore {
         KeyPair pair = new KeyPair();
         String privateKey = pair.getPrivateKey().toBase64();
         String publicKey = pair.getPublicKey().toBase64();
-        encryptAndStore(privateKey);
-        preferences.edit().putString(PREF_PUBLIC, publicKey).apply();
+        encryptAndStore(privateKey, publicKey);
         return new ClientIdentity(publicKey);
     }
 
@@ -76,14 +83,46 @@ public final class SecureKeyStore {
         preferences.edit().putBoolean(PREF_PAIRED, registered).apply();
     }
 
-    private void encryptAndStore(String plainText) throws Exception {
+    public boolean isAutoReconnectEnabled() {
+        return preferences.getBoolean(PREF_AUTO_RECONNECT, true);
+    }
+
+    public void setAutoReconnectEnabled(boolean enabled) {
+        SharedPreferences.Editor editor = preferences.edit().putBoolean(PREF_AUTO_RECONNECT, enabled);
+        if (enabled) editor.putBoolean(PREF_MANUAL_DISCONNECT, false);
+        editor.apply();
+    }
+
+    public void markConnected() {
+        preferences.edit()
+                .putBoolean(PREF_HAS_CONNECTED, true)
+                .putBoolean(PREF_MANUAL_DISCONNECT, false)
+                .apply();
+    }
+
+    public void markManualDisconnect() {
+        preferences.edit().putBoolean(PREF_MANUAL_DISCONNECT, true).apply();
+    }
+
+    public boolean shouldAutoReconnect() {
+        return isServerPeerRegistered()
+                && isAutoReconnectEnabled()
+                && preferences.getBoolean(PREF_HAS_CONNECTED, false)
+                && !preferences.getBoolean(PREF_MANUAL_DISCONNECT, false);
+    }
+
+    private void encryptAndStore(String privateKey, String publicKey) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeystoreKey());
-        byte[] encrypted = cipher.doFinal(plainText.getBytes(StandardCharsets.UTF_8));
-        preferences.edit()
+        byte[] encrypted = cipher.doFinal(privateKey.getBytes(StandardCharsets.UTF_8));
+        boolean saved = preferences.edit()
                 .putString(PREF_PRIVATE_CIPHER, Base64.encodeToString(encrypted, Base64.NO_WRAP))
                 .putString(PREF_PRIVATE_IV, Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
-                .apply();
+                .putString(PREF_PUBLIC, publicKey)
+                .commit();
+        if (!saved) {
+            throw new IllegalStateException("Could not persist the device identity safely.");
+        }
     }
 
     private String decrypt(String encryptedText, String ivText) throws Exception {
